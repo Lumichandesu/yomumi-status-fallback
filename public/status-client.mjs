@@ -5,6 +5,8 @@ const FALLBACK_DATA_URL = 'https://raw.githubusercontent.com/Lumichandesu/yomumi
 const SCHEDULED_DATA_URL = 'https://yomumi-status-monitor.yomumi.workers.dev/status.json';
 const DEFAULT_INTERVAL_MS = 900_000;
 const REQUEST_TIMEOUT_MS = 6_000;
+const RECOVERY_DELAY_MS = 15_000;
+const RECOVERY_TIMEOUT_MS = 15_000;
 
 const stateClass = (state) => `status-${STATES.has(state) ? state : 'unknown'}`;
 const pluralChecks = (count) => `${count.toLocaleString('en-US')} ${count === 1 ? 'check' : 'checks'}`;
@@ -178,13 +180,18 @@ export function createStatusController(options) {
       if (!destroyed && !paused && !getHidden()) { render(); scheduleAge(); }
     }, 60_000);
   }
-  function schedule() {
+  function hasCurrentObservation() {
+    const at = Date.parse(snapshot?.generatedAt);
+    return Number.isFinite(at) && now() - at <= snapshot.monitor.staleAfterSeconds * 1000;
+  }
+  function schedule(recovering) {
     stopTimers();
     if (destroyed || paused || getHidden()) return;
-    pollTimer = setTimer(() => { pollTimer = null; void refresh(); }, intervalMs);
+    const retry = !recovering && !hasCurrentObservation();
+    pollTimer = setTimer(() => { pollTimer = null; void refresh(retry); }, retry ? RECOVERY_DELAY_MS : intervalMs);
     scheduleAge();
   }
-  function refresh() {
+  function refresh(recovering = false) {
     if (destroyed || paused || getHidden()) return Promise.resolve(false);
     if (inFlight) return inFlight;
     stopTimers();
@@ -202,12 +209,12 @@ export function createStatusController(options) {
       let settled = false;
       let standbyStarted = false;
       let primaryTimer;
-      let active;
+      const active = new Set();
       function finish(cancel = false) {
         if (settled) return;
         settled = true;
         clearTimer(primaryTimer);
-        active?.abort();
+        for (const controller of active) controller.abort();
         if (!cancel && selected) resolve(selected);
         else reject(new Error(cancel ? 'Request paused' : 'No valid status snapshot'));
       }
@@ -216,13 +223,13 @@ export function createStatusController(options) {
         if (settled || standbyStarted) return;
         standbyStarted = true;
         clearTimer(primaryTimer);
-        active?.abort();
+        // Start the standby without discarding a slow primary. A stale copy cannot win on speed.
         if (backup) void load(backup, false);
-        else finish();
+        else if (!active.size) finish();
       }
       async function load(url, preferred) {
         const controller = new AbortController();
-        active = controller;
+        active.add(controller);
         try {
           const response = await fetchSnapshot(url, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal });
           if (!response.ok) return;
@@ -236,16 +243,16 @@ export function createStatusController(options) {
           if (!selected || observed > at(selected)) selected = candidate;
           const staleSeconds = candidate.monitor?.staleAfterSeconds;
           const maxAge = Number.isFinite(staleSeconds) && staleSeconds > 0 ? Math.min(staleSeconds, 2700) : 2700;
-          if (preferred && Number.isFinite(observed) && now() - observed <= maxAge * 1000) finish();
+          if (Number.isFinite(observed) && now() - observed <= maxAge * 1000) finish();
         } catch { /* A rejected primary is a fallback, not an outage verdict. */ }
         finally {
-          if (!settled && !controller.signal.aborted) {
-            if (preferred) openStandby();
-            else finish();
-          }
+          active.delete(controller);
+          controller.abort();
+          if (!settled && preferred) openStandby();
+          if (!settled && !active.size) finish();
         }
       }
-      timeout = setTimer(finish, REQUEST_TIMEOUT_MS);
+      timeout = setTimer(finish, recovering ? RECOVERY_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
       if (!primary) return finish();
       if (backup) primaryTimer = setTimer(openStandby, 2_000);
       void load(primary, true);
@@ -258,10 +265,7 @@ export function createStatusController(options) {
       intervalMs = Number.isFinite(seconds) && seconds >= 60 ? seconds * 1_000 : DEFAULT_INTERVAL_MS;
       setIntervalLabel(seconds >= 60 ? seconds : DEFAULT_INTERVAL_MS / 1_000);
       render();
-      const observed = Date.parse(snapshot.generatedAt);
-      const staleAfter = snapshot.monitor?.staleAfterSeconds;
-      setFeedback(!Number.isFinite(observed) || (Number.isFinite(staleAfter) && now() - observed > staleAfter * 1_000)
-        ? 'Waiting for a current observation.' : 'Status refreshed.');
+      setFeedback(hasCurrentObservation() ? 'Status refreshed.' : 'Waiting for a current observation.');
       return true;
     }).catch(() => {
       if (destroyed || cancelled || paused || getHidden()) return false;
@@ -273,7 +277,7 @@ export function createStatusController(options) {
       clearTimer(timeout);
       cancelRequest = null;
       inFlight = null;
-      if (!destroyed) { setBusy(false); schedule(); }
+      if (!destroyed) { setBusy(false); schedule(recovering); }
     });
     return inFlight;
   }

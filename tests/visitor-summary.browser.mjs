@@ -24,6 +24,7 @@ const samples = [
   { name: 'reflow', width: 640, height: 540 },
   { name: 'http', width: 390, values: ['expired', 'coming_soon', 'forbidden'], title: 'Coming Soon is reachable' },
   { name: 'bundle', width: 320, fallback: true, values: ['expired', 'coming_soon', 'forbidden'], title: 'Coming Soon is reachable' },
+  { name: 'slow-primary', width: 390, values: ['expired', 'coming_soon', 'forbidden'], title: 'Coming Soon is reachable' },
   { name: 'limited', width: 375, values: ['auth_required', 'coming_soon', 'forbidden'], state: 'unknown', title: 'Coming Soon verified by HTTP only' },
   { name: 'stale', width: 1100, values: ['expired', 'expired', 'expired'], state: 'unknown', title: 'Public access unverified' },
   { name: 'conflict', width: 375, values: ['coming_soon', 'unexpected_page', 'forbidden'], state: 'degraded', title: 'Access checks disagree' },
@@ -64,7 +65,12 @@ async function verify(browser, sample) {
       const json = body => route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
       if ([origin, worker, raw].some(base => url === base + 'status.json')) {
         if (url === worker + 'status.json') refreshCount++;
-        const at = new Date(now - 60_000).toISOString();
+        const slow = name === 'slow-primary';
+        const preferred = url === worker + 'status.json';
+        // The public endpoint can return long before the larger platform report.
+        // Reproduce a cold load with an expired Pages backup at the two-second mark.
+        if (slow && preferred) await new Promise(resolve => setTimeout(resolve, 2400));
+        const at = new Date(now - (slow && !preferred ? 6_000_000 : 60_000)).toISOString();
         const snapshot = platform(at, outage);
         if (name === 'bundle' && url === worker + 'status.json') {
           snapshot.publicVisitor = visitorObservation(sources[1], values[1], at);
@@ -95,6 +101,7 @@ async function verify(browser, sample) {
         !document.querySelector('#visitor-summary').hasAttribute('aria-busy') &&
         !document.querySelector('#availability-banner').classList.contains('status-unknown'), null, { timeout: 4000 });
       assert.equal(requests.has(origin + 'visitor.json'), !fallback, 'only the primary reads its local visitor snapshot');
+      if (name === 'slow-primary') assert.ok(requests.has(origin + 'status.json'), 'standby must start while the primary is still pending');
       for (const url of [raw + 'visitor.json', worker + 'visitor.json', worker + 'browser.json']) {
         assert.ok(requests.has(url), name + ' missing an independent observation');
       }
@@ -126,7 +133,7 @@ async function verify(browser, sample) {
       assert.equal(await page.locator('#visitor-cloudflare_browser [data-verdict]').innerText(), 'Access denied (403)');
     }
     if (name === 'stale') assert.deepEqual(await page.locator('[data-verdict]').allTextContents(), Array(3).fill('Observation expired'));
-    if (name === 'http' || name === 'bundle') {
+    if (name === 'http' || name === 'bundle' || name === 'slow-primary') {
       assert.equal(await page.locator('#visitor-summary.http-only').count(), 1);
       assert.match(await page.locator('#visitor-explanation').innerText(), /browser check is delayed/);
       assert.equal(await page.locator('#visitor-github_hosted.status-unknown [data-verdict]').innerText(), 'Last visit confirmed');
