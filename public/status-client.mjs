@@ -150,7 +150,7 @@ export function renderStatusView(document, view) {
 
 export function createStatusController(options) {
   const {
-    fetchSnapshot, validateSnapshot, buildView, renderView,
+    fetchSnapshot, validateSnapshot, buildView, renderView, onScheduledSnapshot,
     setFeedback = () => {}, setBusy = () => {}, setIntervalLabel = () => {},
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
     getHidden = () => false, dataUrl = './status.json', dataUrls = [dataUrl],
@@ -226,11 +226,13 @@ export function createStatusController(options) {
         try {
           const response = await fetchSnapshot(url, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal });
           if (!response.ok) return;
-          const candidate = validateSnapshot(await response.json());
+          const data = await response.json();
+          const candidate = validateSnapshot(data);
           if (settled || controller.signal.aborted || cancelled || paused || getHidden() || !candidate || typeof candidate !== 'object') return;
           const observed = at(candidate);
           if (candidate.generatedAt !== null && (!Number.isFinite(observed) || observed > now() + 60_000)) return;
           if (observed < previousAt) return;
+          if (url === SCHEDULED_DATA_URL) onScheduledSnapshot?.(data);
           if (!selected || observed > at(selected)) selected = candidate;
           const staleSeconds = candidate.monitor?.staleAfterSeconds;
           const maxAge = Number.isFinite(staleSeconds) && staleSeconds > 0 ? Math.min(staleSeconds, 2700) : 2700;
@@ -303,20 +305,30 @@ export function createStatusController(options) {
 export function mountStatusPage(window, document, model) {
   const refreshButton = document.getElementById('refresh-status');
   const observationNote = document.getElementById('observation-note');
-  let refreshing = false;
-  const visitors = mountVisitorChecks(window, document, resolveStatusDataUrl(document) !== './status.json');
+  let platformPending = false;
+  let publicPending = false;
+  const visitors = mountVisitorChecks(window, document, resolveStatusDataUrl(document) !== './status.json',
+    () => { void controller.refresh(); });
+  function reflectBusy() {
+    // Keep keyboard focus and suppress duplicate clicks until both panels settle.
+    const busy = String(platformPending || publicPending);
+    refreshButton.setAttribute('aria-disabled', busy);
+    refreshButton.setAttribute('aria-busy', busy);
+  }
   const controller = createStatusController({
     fetchSnapshot: window.fetch.bind(window),
     validateSnapshot: model.validateSnapshot,
+    onScheduledSnapshot: visitors.observeWorker,
     buildView: model.buildView,
     renderView: (view) => { renderStatusView(document, view); visitors.render(); },
     setFeedback: (message) => { document.getElementById('refresh-feedback').textContent = message; },
     setBusy: (busy) => {
-      refreshing = busy;
-      if (busy) void visitors.refresh();
-      // Keep the button in the tab order while waiting, so a keyboard refresh does not lose focus.
-      refreshButton.setAttribute('aria-disabled', String(busy));
-      refreshButton.setAttribute('aria-busy', String(busy));
+      platformPending = busy;
+      if (busy && !publicPending) {
+        publicPending = true;
+        void visitors.refresh().finally(() => { publicPending = false; reflectBusy(); });
+      }
+      reflectBusy();
     },
     setIntervalLabel: (seconds) => {
       const interval = seconds % 60 === 0 ? `${seconds / 60} minutes` : `${seconds} seconds`;
@@ -327,7 +339,7 @@ export function mountStatusPage(window, document, model) {
     setTimer: window.setTimeout.bind(window),
     clearTimer: window.clearTimeout.bind(window),
   });
-  const onRefresh = () => { if (!refreshing) void controller.refresh(); };
+  const onRefresh = () => { if (!platformPending && !publicPending) void controller.refresh(); };
   const onVisibility = () => document.hidden ? controller.pause() : controller.resume();
   const onOnline = () => controller.resume();
   const onPageHide = (event) => {

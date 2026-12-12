@@ -28,6 +28,15 @@ const sources = {
   cloudflare_browser: 'The scheduled browser',
 };
 
+// A late browser timestamp describes a past visit, never a current render.
+// The current HTTP proof must independently match the expected page.
+function earlierVisit(value, key, now) {
+  if (key === 'cloudflare_public_http' || !validVisitor(value, key, now) ||
+      value.status !== 'operational') return false;
+  const at = Date.parse(value.checkedAt);
+  return now - at > VISITOR_STALE_MS && value.result === expectedPage(at) && value.result === expectedPage(now);
+}
+
 export function visitorSummary(records, now = Date.now()) {
   const page = expectedPage(now) === 'homepage' ? 'Homepage' : 'Coming Soon';
   const views = Object.keys(sources).map(key => {
@@ -59,15 +68,25 @@ export function visitorSummary(records, now = Date.now()) {
     return { state: 'operational', title: page + ' verified in ' + browser, detail: [visit, network, limit].filter(Boolean).join(' ') };
   }
   if (http) {
-    return { state: 'unknown', httpOnly: true, title: page + ' verified by HTTP only',
-      detail: ['The server returned the page. Browser access is unverified.', limit].filter(Boolean).join(' ') };
+    // Both browsers actively denied access is different from a late observation.
+    // A network-only success says exactly what was measured, even during long runner queues.
+    if (restricted.length === 2) {
+      return { state: 'unknown', httpOnly: true, title: page + ' verified by HTTP only',
+        detail: 'The public page responded, but both browser checks were restricted.' };
+    }
+    const delayed = views.some(({ key }) => earlierVisit(records.get(key), key, now));
+    const explanation = delayed
+      ? 'The browser check is delayed. The last visit is shown below.'
+      : 'Browser rendering is unconfirmed.';
+    return { state: 'operational', httpOnly: true, title: page + ' is reachable',
+      detail: ['The public HTTP check found the expected page.', explanation, limit].filter(Boolean).join(' ') };
   }
   return { state: 'unknown', title: 'Public access unverified',
     detail: limit ? limit + ' We cannot confirm what visitors see.'
       : 'Waiting for a current check of the ' + (page === 'Homepage' ? 'homepage.' : 'Coming Soon page.') };
 }
 
-export function mountVisitorChecks(window, document, fallback) {
+export function mountVisitorChecks(window, document, fallback, onExpiry = () => {}) {
   const records = new Map();
   const urls = {
     github_hosted: browserRaw,
@@ -84,6 +103,7 @@ export function mountVisitorChecks(window, document, fallback) {
   function render() {
     if (disposed) return;
     const now = Date.now();
+    let lastEvidenceExpiry = 0;
     let boundary = BETA_AT > now && BETA_AT - now <= VISITOR_STALE_MS ? BETA_AT : Infinity;
     for (const vantage of Object.keys(urls)) {
       const row = document.getElementById('visitor-' + vantage);
@@ -91,8 +111,11 @@ export function mountVisitorChecks(window, document, fallback) {
       const view = visitorView(records.get(vantage), vantage, now);
       const expiry = Date.parse(view.time) + VISITOR_STALE_MS + 1;
       if (expiry > now) boundary = Math.min(boundary, expiry);
+      if (expiry > now && view.state !== 'unknown') lastEvidenceExpiry = Math.max(lastEvidenceExpiry, expiry);
       row.className = 'visitor-row status-' + view.state;
-      row.querySelector('[data-verdict]').textContent = view.label;
+      const history = earlierVisit(records.get(vantage), vantage, now) &&
+        visitorView(records.get('cloudflare_public_http'), 'cloudflare_public_http', now).state === 'operational';
+      row.querySelector('[data-verdict]').textContent = history ? 'Last visit confirmed' : view.label;
       const time = row.querySelector('time');
       if (view.time) {
         time.dateTime = view.time;
@@ -105,7 +128,14 @@ export function mountVisitorChecks(window, document, fallback) {
     if (!summary) return;
     // Expire on the actual boundary even between the platform's once-a-minute clock updates.
     window.clearTimeout(boundaryTimer);
-    if (Number.isFinite(boundary)) boundaryTimer = window.setTimeout(render, boundary - now);
+    if (Number.isFinite(boundary)) boundaryTimer = window.setTimeout(() => {
+      render();
+      // A tab opened well into a monitor cycle may outlive the evidence before
+      // its next poll. Reread existing snapshots once, without starting a probe.
+      if (!disposed && !controller && !document.hidden && (boundary === BETA_AT || boundary === lastEvidenceExpiry)) {
+        onExpiry();
+      }
+    }, boundary - now);
     const title = document.getElementById('visitor-outcome');
     const detail = document.getElementById('visitor-explanation');
     let outcome = visitorSummary(records, now);
@@ -119,6 +149,22 @@ export function mountVisitorChecks(window, document, fallback) {
     if (title.textContent !== outcome.title) title.textContent = outcome.title;
     if (detail.textContent !== outcome.detail) detail.textContent = outcome.detail;
   }
+  function remember(vantage, observation, latest = Infinity) {
+    if (disposed || !validVisitor(observation, vantage) || !observation.checkedAt) return;
+    const at = Date.parse(observation.checkedAt);
+    const previous = records.get(vantage);
+    if (at > latest || (previous && at <= Date.parse(previous.checkedAt))) return;
+    records.set(vantage, observation);
+  }
+  // Reuse the two public samples bundled with the scheduler's validated report.
+  // Internal component health and the GitHub browser can never fill these fields.
+  function observeWorker(snapshot) {
+    const at = Date.parse(snapshot?.generatedAt);
+    if (disposed || !Number.isFinite(at) || at > Date.now() + 60_000) return;
+    remember('cloudflare_public_http', snapshot.publicVisitor, at);
+    remember('cloudflare_browser', snapshot.publicBrowser, at);
+    render();
+  }
   async function refresh() {
     if (disposed || controller || !document.getElementById('visitor-checks')) return;
     controller = new AbortController();
@@ -130,10 +176,8 @@ export function mountVisitorChecks(window, document, fallback) {
         try {
           const response = await window.fetch(url,{signal,redirect:'error',credentials:'omit',cache:'no-store'});
           const observation = await readVisitor(response);
-          if (disposed || signal.aborted || !validVisitor(observation,vantage)) return;
-          const previous = records.get(vantage);
-          if (previous?.checkedAt && (!observation.checkedAt || Date.parse(observation.checkedAt)<=Date.parse(previous.checkedAt))) return;
-          records.set(vantage,observation);
+          if (disposed || signal.aborted) return;
+          remember(vantage, observation);
           render();
         } catch { /* The other network's observation remains independent. */ }
       }));
@@ -146,7 +190,7 @@ export function mountVisitorChecks(window, document, fallback) {
       }
     }
   }
-  return { refresh, render, destroy() {
+  return { refresh, render, observeWorker, destroy() {
     disposed = true;
     window.clearTimeout(boundaryTimer);
     controller?.abort();
