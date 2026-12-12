@@ -5,8 +5,27 @@ export const BETA_AT = Date.parse('2026-12-17T17:00:00Z');
 export const expectedPage = now => now >= BETA_AT ? 'homepage' : 'coming_soon';
 export const HOME_TITLE = 'Yomumi | Anime, Manga, Webtoons, Novels & Music';
 export const HOLDING_TITLE = 'Yomumi - Coming Soon | Every Story Begins with a Dream';
-const states = { homepage: 'operational', coming_soon: 'operational', unexpected_page: 'degraded', challenge: 'unknown', unavailable: 'outage', unverified: 'unknown' };
-const labels = { homepage: 'Homepage verified', coming_soon: 'Coming Soon verified', unexpected_page: 'Unexpected page', challenge: 'Access challenge', unavailable: 'Unreachable', unverified: 'Unverified' };
+// Keep the original five-field schema and accept old ambiguous "challenge" records.
+// Only the provider's challenge header confirms a Cloudflare Challenge Page.
+export function accessResult(status, confirmed, suspected = false) {
+  if (confirmed) return 'cf_challenge';
+  if (status === 401) return 'auth_required';
+  if (status === 403) return 'forbidden';
+  if (status === 429) return 'rate_limited';
+  return status === 200 && suspected ? 'possible_challenge' : null;
+}
+const states = {
+  homepage:'operational', coming_soon:'operational', unexpected_page:'degraded',
+  challenge:'unknown', cf_challenge:'unknown', possible_challenge:'unknown',
+  auth_required:'unknown', forbidden:'unknown', rate_limited:'unknown',
+  unavailable:'outage', unverified:'unknown',
+};
+const labels = {
+  homepage:'Homepage verified', coming_soon:'Coming Soon verified', unexpected_page:'Unexpected page',
+  challenge:'Access restricted', cf_challenge:'Cloudflare challenge', possible_challenge:'Possible challenge',
+  auth_required:'Sign-in required (401)', forbidden:'Access denied (403)', rate_limited:'Rate limited (429)',
+  unavailable:'Unreachable', unverified:'Unverified',
+};
 export const visitorSources = {
   cloudflare_browser: { label: 'Scheduled browser', detail: 'Signed-out Chromium on Cloudflare.' },
   github_hosted: { label: 'External browser', detail: 'Signed-out Chrome on a GitHub-hosted runner.' },

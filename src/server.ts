@@ -10,7 +10,7 @@ import { validVisitor } from '../public/visitor-model.mjs';
 const defaultDirectory = fileURLToPath(new URL('../dist/', import.meta.url));
 const workerSnapshot = 'https://yomumi-status-monitor.yomumi.workers.dev/status.json';
 const fallbackSnapshot = 'https://raw.githubusercontent.com/Lumichandesu/yomumi-status/main/public/status.json';
-const policyFor = (fallback: boolean) => `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' ${workerSnapshot.replace('/status.json','/visitor.json')} ${workerSnapshot.replace('/status.json','/browser.json')} ${workerSnapshot}${fallback ? ` ${fallbackSnapshot} ${fallbackSnapshot.replace('/status.json','/visitor.json')}` : ''}; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'none'`;
+const policyFor = (fallback: boolean) => `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' ${workerSnapshot.replace('/status.json','/visitor.json')} ${workerSnapshot.replace('/status.json','/browser.json')} ${workerSnapshot}${fallback ? ` ${fallbackSnapshot}` : ''} ${fallbackSnapshot.replace('/status.json','/visitor.json')}; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'none'`;
 const assetName = /^\.\/assets\/(index-[A-Za-z0-9_-]{8,64}\.(?:css|js))$/u;
 
 type Asset = {

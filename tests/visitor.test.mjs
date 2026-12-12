@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { mountVisitorChecks } from '../public/visitor-client.mjs';
 import { classifyLanding as classify, unobscuredHeadline } from '../scripts/browser.mjs';
 const classifyLanding = page => classify(page, 0);
 import { BETA_AT, HOME_TITLE, validVisitor, visitorObservation, visitorView } from '../public/visitor-model.mjs';
@@ -13,8 +14,13 @@ test('the public browser must reach and render the official landing from the roo
   for (const bad of [{url:'https://example.org/'},{redirects:[destination]}, {redirects:[root,'https://example.org/',destination]}, {headingVisible:false},{mime:'application/json'},{headingText:'Sign in'},{pageTitle:'Other page'}]) {
     assert.equal(classifyLanding({...ok,...bad}),'unexpected_page');
   }
-  assert.equal(classifyLanding({...ok,status:403}),'challenge');
-  assert.equal(classifyLanding({...ok,status:200,challenge:true}),'challenge');
+  assert.equal(classifyLanding({...ok,status:403}),'forbidden');
+  assert.equal(classifyLanding({...ok,status:401}),'auth_required');
+  assert.equal(classifyLanding({...ok,status:429}),'rate_limited');
+  assert.equal(classifyLanding({...ok,status:403,confirmed:true}),'cf_challenge');
+  assert.equal(classifyLanding({...ok,status:200,suspected:true}),'possible_challenge');
+  assert.equal(classifyLanding({...ok,status:503,suspected:true}),'unavailable');
+  assert.equal(classifyLanding({...ok,status:200,confirmed:true}),'cf_challenge');
   assert.equal(classifyLanding({...ok,status:503}),'unavailable');
 });
 test('external results cannot be substituted between networks or kept green after expiry',()=>{
@@ -49,7 +55,7 @@ test('a visible homepage must arrive directly at the apex, and only from launch'
     assert.equal(classify({...live,...bad}, BETA_AT),'unexpected_page');
   }
   assert.equal(classify({...live, status:503},BETA_AT),'unavailable');
-  assert.equal(classify({...live, challenge:true},BETA_AT),'challenge');
+  assert.equal(classify({...live, confirmed:true},BETA_AT),'cf_challenge');
 });
 
 test('the public panel requires phase-specific observations from each independent network', () => {
@@ -78,4 +84,83 @@ test('the translated word must be visible and belong to the page translation lis
   assert.equal(frame(),'Coming Soon');
   word.textContent='Sign in';
   assert.equal(frame(),false);
+});
+
+test('challenge evidence stays distinct from denied, limited, heuristic and legacy measurements',()=>{
+  for (const [result,label] of Object.entries({
+    challenge:'Access restricted', cf_challenge:'Cloudflare challenge', possible_challenge:'Possible challenge',
+    forbidden:'Access denied (403)', auth_required:'Sign-in required (401)', rate_limited:'Rate limited (429)',
+  })) {
+    const sample = visitorObservation('cloudflare_browser',result,new Date(BETA_AT).toISOString());
+    assert.equal(Object.keys(sample).length,5);
+    assert.deepEqual(visitorView(sample,'cloudflare_browser',BETA_AT),{state:'unknown',label,time:sample.checkedAt});
+    assert.equal(validVisitor({...sample,status:'operational'},'cloudflare_browser',BETA_AT),false);
+  }
+});
+
+const rawUrl='https://raw.githubusercontent.com/Lumichandesu/yomumi-status/main/public/visitor.json';
+function mountFixture(fallback=false) {
+  const verdict={},time={removeAttribute(){}},calls=[];
+  const row={querySelector:selector=>selector==='time'?time:verdict};
+  const doc={getElementById:id=>id==='visitor-checks'||id==='visitor-github_hosted'?row:null};
+  const win={setTimeout,clearTimeout,fetch:(url,options)=>{
+    if (![rawUrl,'./visitor.json'].includes(url)) return Promise.resolve(new Response(null,{status:503}));
+    return new Promise(resolve=>calls.push({url,options,respond:(sample,status=200)=>{
+      resolve(new Response(typeof sample==='string'?sample:JSON.stringify(sample),{status}));
+    }}));
+  }};
+  return {app:mountVisitorChecks(win,doc,fallback),calls,verdict,time};
+}
+const ghSample=(result,age=0)=>visitorObservation('github_hosted',result,new Date(Date.now()-age).toISOString());
+
+test('primary shows newest measured GitHub Chrome result in either delivery order',async()=>{
+  for(const rawFirst of [true,false]) {
+    const {app,calls,verdict,time}=mountFixture();
+    const done=app.refresh();
+    const old=ghSample('forbidden',30_000),recent=ghSample('rate_limited',2_000);
+    assert.deepEqual(calls.map(c=>c.url),['./visitor.json',rawUrl]);
+    for (const {options} of calls) {
+      assert.equal(options.credentials,'omit');
+      assert.equal(options.redirect,'error');
+    }
+    calls[Number(rawFirst)].respond(recent);
+    await new Promise(resolve=>setTimeout(resolve,0));
+    assert.equal(time.dateTime,recent.checkedAt);
+    calls[Number(!rawFirst)].respond(old);
+    await done;
+    assert.equal(time.dateTime,recent.checkedAt);
+    assert.equal(verdict.textContent,'Rate limited (429)');
+    app.destroy();
+  }
+});
+
+test('primary fails over to raw text, rejects malformed updates, and never rolls back',async()=>{
+  const {app,calls,verdict,time}=mountFixture();
+  const measured=ghSample('forbidden',5000);
+  let done=app.refresh();
+  calls[0].respond('not available',503);
+  calls[1].respond(measured);
+  await done;
+  assert.equal(verdict.textContent,'Access denied (403)');
+  for(const invalid of ['{', ' '.repeat(513)+JSON.stringify(ghSample('rate_limited')),
+        ghSample('rate_limited',-120_000), {...ghSample('rate_limited'),vantage:'cloudflare_browser'},
+        {...ghSample('rate_limited'),detail:'discard'},ghSample('rate_limited',20_000)]) {
+    done=app.refresh();
+    calls.at(-1).respond(invalid);
+    calls.at(-2).respond(ghSample('unverified',60_000));
+    await done;
+    assert.equal(time.dateTime,measured.checkedAt);
+    assert.equal(verdict.textContent,'Access denied (403)');
+  }
+  app.destroy();
+});
+
+test('fallback uses only raw for Chrome and retains the 45-minute expiry',async()=>{
+  const {app,calls,verdict}=mountFixture(true);
+  const done=app.refresh();
+  assert.deepEqual(calls.map(c=>c.url),[rawUrl]);
+  calls[0].respond(ghSample('forbidden',46*60000));
+  await done;
+  assert.equal(verdict.textContent,'Observation expired');
+  app.destroy();
 });
