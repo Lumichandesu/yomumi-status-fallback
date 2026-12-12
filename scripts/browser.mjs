@@ -1,12 +1,13 @@
-import { expectedPage, HOME_TITLE, HOLDING_TITLE } from '../public/visitor-model.mjs';
+import { accessResult, expectedPage, HOME_TITLE, HOLDING_TITLE } from '../public/visitor-model.mjs';
 
 const root = 'https://yomumi.moe/';
 const landing = root + 'coming-soon/';
 
 const permitted = url => url === root || url === landing;
 
-export function classifyLanding({ url, redirects, status, mime, challenge, pageTitle, headingVisible, headingText }, now) {
-  if (challenge || [401, 403, 429].includes(status)) return 'challenge';
+export function classifyLanding({ url, redirects, status, mime, confirmed, suspected, pageTitle, headingVisible, headingText }, now) {
+  const restriction = accessResult(status, confirmed, suspected);
+  if (restriction) return restriction;
   if (!status || status === 404 || status >= 500) return 'unavailable';
   if (status !== 200 || !permitted(url) || redirects[0] !== root || redirects.at(-1) !== url || redirects.length > 2 ||
       (redirects.length === 2 && url !== landing) ||
@@ -63,15 +64,17 @@ export async function inspectBrowser(browser, { now = Date.now, navigationMs = 2
   const redirects=[];
   for (let request=response.request();request;request=request.redirectedFrom()) redirects.unshift(request.url());
   const headers=response.headers();
+  const restriction = accessResult(response.status(), headers['cf-mitigated'] === 'challenge');
+  if (restriction) return restriction;
   const displayedTitle = await page.title();
   const homepage = expectedPage(now()) === 'homepage';
   // The English Open Graph title stays fixed when the page localizes itself.
   const pageTitle = !homepage && displayedTitle.startsWith('Yomumi - ')
     ? await page.evaluate(() => document.querySelector('meta[property="og:title"]')?.content)
     : displayedTitle;
-  const challenge = headers['cf-mitigated']==='challenge' || /just a moment|attention required/i.test(displayedTitle);
-  const state={url:page.url(), redirects, status:response.status(), mime:headers['content-type'], challenge, pageTitle, headingVisible:false, headingText:''};
-  if (response.status() === 200 && !challenge && pageTitle === (homepage ? HOME_TITLE : HOLDING_TITLE)) {
+  const suspected = /just a moment|attention required/i.test(displayedTitle);
+  const state={url:page.url(), redirects, status:response.status(), mime:headers['content-type'], suspected, pageTitle, headingVisible:false, headingText:''};
+  if (response.status() === 200 && !suspected && pageTitle === (homepage ? HOME_TITLE : HOLDING_TITLE)) {
     const sample = await page.waitForFunction(unobscuredHeadline,homepage,{timeout:renderMs}).catch(()=>null);
     if (sample) {
       state.headingText = await sample.jsonValue();
