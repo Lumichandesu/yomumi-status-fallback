@@ -12,8 +12,14 @@ so a delayed Pages deployment cannot hide a later valid result. The fallback rea
 raw file directly. Neither path starts a visit. The existing primary workflow also checks
 source pushes on main, ignoring snapshot-only commits. Pushes skip the service check.
 A failed or timed-out service check cannot stage its snapshot with a valid Chrome sample.
-A delayed GitHub runner can still leave a gap. Each timestamp expires after 45 minutes. The three results stay
-separate from the internal service checks, even if a browser fails to run or is challenged.
+Each observation expires after 45 minutes or at the switch to the homepage. If Chrome is late, a current
+public HTTP match establishes reachability. It cannot establish browser rendering. The previous matching
+browser visit is dated and gray. Two active browser restrictions stay inconclusive. A current failure or
+an unexpected page always overrides success. Internal health never establishes public access.
+
+If the individual monitor requests fail, the page can read those same two public observations from the
+validated scheduled report. The newest valid sample wins for each observer. A visible tab refreshes once
+when its last conclusive observation expires, without starting another probe or repeating stale requests.
 
 Before 17 December 2026 at 17:00 UTC, expect Coming Soon directly or after one redirect to
 the canonical landing page. From that instant, require the homepage at the root without

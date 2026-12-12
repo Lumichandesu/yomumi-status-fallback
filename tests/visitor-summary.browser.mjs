@@ -22,7 +22,9 @@ const samples = [
   { name: 'mobile', width: 390, height: 844 },
   { name: 'narrow', width: 320, height: 760 },
   { name: 'reflow', width: 640, height: 540 },
-  { name: 'http', width: 390, values: ['expired', 'coming_soon', 'forbidden'], state: 'unknown', title: 'Coming Soon verified by HTTP only' },
+  { name: 'http', width: 390, values: ['expired', 'coming_soon', 'forbidden'], title: 'Coming Soon is reachable' },
+  { name: 'bundle', width: 320, fallback: true, values: ['expired', 'coming_soon', 'forbidden'], title: 'Coming Soon is reachable' },
+  { name: 'limited', width: 375, values: ['auth_required', 'coming_soon', 'forbidden'], state: 'unknown', title: 'Coming Soon verified by HTTP only' },
   { name: 'stale', width: 1100, values: ['expired', 'expired', 'expired'], state: 'unknown', title: 'Public access unverified' },
   { name: 'conflict', width: 375, values: ['coming_soon', 'unexpected_page', 'forbidden'], state: 'degraded', title: 'Access checks disagree' },
   { name: 'failure', width: 1024, values: ['unavailable', 'coming_soon', 'coming_soon'], state: 'outage', title: 'Access checks disagree' },
@@ -52,6 +54,8 @@ async function verify(browser, sample) {
     const page = await ctx.newPage();
     const errors = [];
     const requests = new Set();
+    let pending, release;
+    let refreshCount = 0;
     page.on('pageerror', err => errors.push(err.message));
     if (!noJS) await page.clock.setFixedTime(now);
     await ctx.route('**/*', async route => {
@@ -59,11 +63,20 @@ async function verify(browser, sample) {
       requests.add(url);
       const json = body => route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
       if ([origin, worker, raw].some(base => url === base + 'status.json')) {
-        return json(platform(new Date(now - 60_000).toISOString(), outage));
+        if (url === worker + 'status.json') refreshCount++;
+        const at = new Date(now - 60_000).toISOString();
+        const snapshot = platform(at, outage);
+        if (name === 'bundle' && url === worker + 'status.json') {
+          snapshot.publicVisitor = visitorObservation(sources[1], values[1], at);
+          snapshot.publicBrowser = visitorObservation(sources[2], values[2], at);
+        }
+        return json(snapshot);
       }
       const index = url === raw + 'visitor.json' || url === origin + 'visitor.json' ? 0
         : url === worker + 'visitor.json' ? 1 : url === worker + 'browser.json' ? 2 : -1;
       if (index !== -1) {
+        if (pending && index === 2) await pending;
+        if (name === 'bundle' && index > 0) return route.abort();
         const result = values[index];
         const age = result === 'expired' ? VISITOR_STALE_MS + 1 : index === 0 ? (now === current ? 12 : 5) * 60_000 : 60_000;
         return json(visitorObservation(sources[index], result === 'expired' ? 'coming_soon' : result, new Date(now - age).toISOString()));
@@ -88,6 +101,18 @@ async function verify(browser, sample) {
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => document.activeElement.id), 'refresh-status');
       assert.equal(await page.locator('#refresh-status').evaluate(node => node.matches(':focus-visible') && node.offsetHeight >= 44), true);
+      if (name === 'desktop') {
+        pending = new Promise(resolve => { release = resolve; });
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.querySelector('#visitor-summary').getAttribute('aria-busy') === 'true' &&
+          document.querySelector('#refresh-feedback').textContent === 'Status refreshed.', null, {timeout: 2500});
+        assert.equal(await page.locator('#refresh-status').getAttribute('aria-disabled'), 'true');
+        await page.keyboard.press('Enter');
+        release();
+        await page.waitForFunction(() => document.querySelector('#refresh-status').getAttribute('aria-busy') === 'false', null, {timeout: 2500});
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'refresh-status');
+        assert.equal(refreshCount, 2, 'one initial load plus one manual refresh');
+      }
       await page.keyboard.press('Tab');
     } else {
       assert.match(await page.locator('noscript').innerText(), /Enable JavaScript/);
@@ -101,9 +126,11 @@ async function verify(browser, sample) {
       assert.equal(await page.locator('#visitor-cloudflare_browser [data-verdict]').innerText(), 'Access denied (403)');
     }
     if (name === 'stale') assert.deepEqual(await page.locator('[data-verdict]').allTextContents(), Array(3).fill('Observation expired'));
-    if (name === 'http') {
+    if (name === 'http' || name === 'bundle') {
       assert.equal(await page.locator('#visitor-summary.http-only').count(), 1);
-      assert.match(await page.locator('#visitor-explanation').innerText(), /Browser access is unverified/);
+      assert.match(await page.locator('#visitor-explanation').innerText(), /browser check is delayed/);
+      assert.equal(await page.locator('#visitor-github_hosted.status-unknown [data-verdict]').innerText(), 'Last visit confirmed');
+      assert.equal(await page.locator('#visitor-cloudflare_browser [data-verdict]').innerText(), 'Access denied (403)');
     }
     const metrics = await page.evaluate(() => {
       const luminance = css => {
