@@ -73,7 +73,7 @@ test('fresh Cloudflare makes one private-safe GET and skips GitHub', async (t)=>
   assert.equal(f.requests.length,1);
 });
 for (const mode of ['unreachable','invalid','future','stale','timeout','body-timeout']) {
-  test('Cloudflare '+mode+' uses only the fallback and ignores late primary', async (t)=>{
+  test('Cloudflare '+mode+' accepts a fresh backup and then ignores late responses', async (t)=>{
     const f=fixture(t,[FALLBACK_URL,SCHEDULED_URL]);
     const p=f.controller.refresh();
     const primary=f.requests[0];
@@ -86,9 +86,10 @@ for (const mode of ['unreachable','invalid','future','stale','timeout','body-tim
     if (mode.endsWith('timeout')) { await f.advance(1999); assert.equal(f.requests.length,1); await f.advance(1); }
     else await flush();
     assert.deepEqual(f.requests.map(r=>r.url),[SCHEDULED_URL,FALLBACK_URL]);
-    assert.equal(primary.options.signal.aborted,true);
+    assert.equal(primary.options.signal.aborted,!mode.endsWith('timeout'));
     f.requests[1].resolve(response(snapshot(NOW)));
     assert.equal(await p,true);
+    assert.ok(f.requests.every(r=>r.options.signal.aborted));
     if (mode==='timeout') primary.resolve(response(snapshot(NOW+10_000,'outage')));
     if (mode==='body-timeout') body.resolve(snapshot(NOW+10_000,'outage'));
     await flush();
@@ -163,4 +164,64 @@ test('restricts sources to known URLs and launches no backup for a fresh result'
   assert.equal(await p,true);
   assert.deepEqual(f.requests.map(r=>r.url),[SCHEDULED_URL]);
   assert.deepEqual(resolveStatusDataUrls({querySelector:()=>({content:FALLBACK_URL})}),[FALLBACK_URL,SCHEDULED_URL]);
+});
+
+for (const fallback of ['expired','unavailable','malformed']) {
+  test('a slow current response wins when the backup is ' + fallback, async t => {
+    const f=fixture(t);
+    const pending=f.controller.refresh();
+    await f.advance(2000);
+    assert.equal(f.requests[0].options.signal.aborted, false);
+    if (fallback==='unavailable') f.requests[1].reject(new Error('unavailable'));
+    else f.requests[1].resolve(response(fallback==='expired' ? snapshot(NOW-6_000_000) : {}));
+    await f.advance(3500);
+    assert.equal(f.views.length,0);
+    f.requests[0].resolve(response(snapshot(NOW,'outage')));
+    assert.equal(await pending,true);
+    assert.equal(f.views.length,1);
+    assert.equal(f.views[0].updatedAt,stamp(NOW));
+    assert.equal(f.views[0].overall,'outage');
+    assert.equal(f.requests.length,2);
+    assert.ok(f.requests.every(r => r.options.signal.aborted));
+  });
+}
+test('a stale first load recovers automatically with a longer window and stops retrying on success',async t=>{
+  const f=fixture(t);
+  const first=f.controller.refresh();
+  await f.advance(2000);
+  f.requests[1].resolve(response(snapshot(NOW-6_000_000)));
+  await flush();
+  await f.advance(4000);
+  assert.equal(await first,true);
+  assert.equal(f.views.at(-1).overall,'unknown');
+  await f.advance(14_999);
+  assert.equal(f.requests.length,2);
+  await f.advance(1);
+  assert.equal(f.requests.length,3);
+  await f.advance(2_000);
+  f.requests[3].resolve(response(snapshot(NOW-6_000_000)));
+  await flush();
+  await f.advance(8000);
+  assert.equal(f.requests[2].options.signal.aborted,false);
+  f.requests[2].resolve(response(snapshot(NOW)));
+  await flush();
+  assert.equal(f.views.at(-1).overall,'operational');
+  await f.advance(30000);
+  assert.equal(f.requests.length,4);
+});
+test('an unavailable tab does not loop on retries or request anything while hidden',async t=>{
+  const f=fixture(t);
+  const first=f.controller.refresh();
+  await f.advance(6000);
+  assert.equal(await first,false);
+  await f.advance(60_000);
+  assert.equal(f.requests.length,4);
+  assert.ok(f.requests.every(request=>request.options.signal.aborted));
+  await f.advance(60_000);
+  assert.equal(f.requests.length,4);
+  f.setHidden(true);
+  f.controller.pause();
+  await f.advance(1_800_000);
+  assert.equal(f.requests.length,4);
+  assert.equal(f.timers.size,0);
 });
