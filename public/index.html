@@ -32,10 +32,15 @@
 
         <section class="visitor-section" id="visitor-checks" aria-labelledby="visitor-heading">
           <div class="section-heading"><h2 id="visitor-heading">Public website access</h2></div>
-          <p class="visitor-intro">Can a signed-out visitor open yomumi.moe and see Coming Soon?</p>
+          <p class="visitor-intro">Can a signed-out visitor open yomumi.moe and see the expected page? Each check expires after 45 minutes.</p>
           <div class="visitor-grid" aria-live="polite">
+            <article class="visitor-row status-unknown" id="visitor-cloudflare_browser">
+              <h3>Scheduled browser</h3><p class="visitor-origin">Chromium on Cloudflare every 30 minutes</p>
+              <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
+              <time>No observation available</time>
+            </article>
             <article class="visitor-row status-unknown" id="visitor-github_hosted">
-              <h3>External browser</h3><p class="visitor-origin">Chrome on a GitHub-hosted runner</p>
+              <h3>External browser</h3><p class="visitor-origin">Chrome on GitHub. Runs may be delayed.</p>
               <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
               <time>No observation available</time>
             </article>

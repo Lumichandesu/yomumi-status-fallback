@@ -5,7 +5,11 @@ const httpSnapshot = 'https://yomumi-status-monitor.yomumi.workers.dev/visitor.j
 
 export function mountVisitorChecks(window, document, fallback) {
   const records = new Map();
-  const urls = { github_hosted: fallback ? browserRaw : './visitor.json', cloudflare_public_http: httpSnapshot };
+  const urls = {
+    github_hosted: fallback ? browserRaw : './visitor.json',
+    cloudflare_public_http: httpSnapshot,
+    cloudflare_browser: 'https://yomumi-status-monitor.yomumi.workers.dev/browser.json',
+  };
   let controller;
   let disposed = false;
   function render() {

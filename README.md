@@ -1,6 +1,15 @@
 # Yomumi Status
 
-The public-access panel reports a signed-out Chrome visit from a GitHub-hosted runner and a separate public HTTP observation by the Cloudflare monitor. Each opens the public root and verifies the intended Coming Soon document. The Chrome check uses a fresh profile and verifies the displayed heading. A challenge, an unexpected destination, an outage and an expired observation have distinct labels. Each observation expires after 45 minutes. GitHub may delay scheduled workflows; the displayed times are the actual checks.
+The public-access panel tracks three independent results. Cloudflare opens the public root
+every 30 minutes in signed-out Chromium and separately over HTTPS. A GitHub-hosted Chrome
+profile provides a second browser network when its workflow runs. Both browsers require
+an unobscured headline. Each timestamp expires after 45 minutes. The three results stay
+separate from the internal service checks, even if a browser fails to run or is challenged.
+
+Before 17 December 2026 at 17:00 UTC, expect Coming Soon directly or after one redirect to
+the canonical landing page. From that instant, require the homepage at the root without
+a redirect. An early opening or late holding page is degraded. A successful pre-launch
+observation cannot verify the new homepage after the switch.
 
 The platform systems panel reports internal website service, public API, database and cache observations with their existing recorded history. The previous website history includes service-availability observations; the public-access panel starts with its own evidence.
 
@@ -19,7 +28,7 @@ main website or status custom domain. Both sites use GitHub Pages and public sta
 ## Observations
 
 The separate scheduled snapshot Worker reads the public homepage, public API health proxy, and
-the API's schema 2 dependency report every 15 minutes. The GitHub scheduled workflow remains
+the API's schema 2 dependency report every 30 minutes. The GitHub scheduled workflow remains
 a secondary observer; delayed GitHub jobs do not stop the separate Cron. Both perform no account writes, payments,
 email deliveries or content generation. The dependency report measures SELECT 1 and Redis PING.
 Older reports without actual probe evidence are unknown. Blocked/rate-limited checks are unknown.
@@ -37,7 +46,8 @@ the primary also reads its hosted JSON and the fallback reads the exact public r
 It displays the first validated observation as soon as it arrives, then updates only if another
 source has a newer observation. It rejects future timestamps and refuses to move backward.
 A hung source cannot delay an already available snapshot; all pending requests stop after six seconds.
-Every service becomes unknown after 45 minutes without a fresh observation. Gray historical days are
+The platform panel uses the source's declared expiry (90 minutes for the Cloudflare service
+snapshot and 45 for GitHub). Public access checks always expire after 45 minutes. Gray historical days are
 unobserved. Percentages are ratios of recorded pass/fail checks, not continuous uptime.
 History starts at the first real check; there is no invented 90-day history. Keep 48 hours of raw
 observations and 90 daily aggregates. Automated incidents record observed failure and subsequent
@@ -75,7 +85,7 @@ HTML; status JSON is always fetched without a cache. It does not start or proxy 
 put an independent reverse proxy in front of the loopback server; `STATUS_PORT` (or `PORT`)
 changes its port. Restart after a new build or snapshot to reload preloaded bytes.
 Do not expose an old in-memory snapshot as fresh: the client still marks observations UNKNOWN
-after 45 minutes. Elysia is useful for local preview or independent Bun hosting; GitHub Pages
+after their recorded freshness window. Elysia is useful for local preview or independent Bun hosting; GitHub Pages
 continues serving the optimized static output and cannot run a Bun server process.
 
 For the separate fallback build, set
