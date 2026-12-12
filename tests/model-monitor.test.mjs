@@ -473,7 +473,7 @@ test('primary and fallback builds enforce scoped CSP and publish only their inte
     const primary = await readFile(join(fixtureRoot, 'dist/index.html'), 'utf8');
     assert.match(primary, /http-equiv="Content-Security-Policy"/);
     const scheduledUrl = 'https://yomumi-status-monitor.yomumi.workers.dev/status.json';
-    assert.ok(primary.includes(`default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' ${scheduledUrl.replace('/status.json','/visitor.json')} ${scheduledUrl.replace('/status.json','/browser.json')} ${scheduledUrl}; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'none'`));
+    assert.ok(primary.includes(`default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self' ${scheduledUrl.replace('/status.json','/visitor.json')} ${scheduledUrl.replace('/status.json','/browser.json')} ${scheduledUrl} https://raw.githubusercontent.com/Lumichandesu/yomumi-status/main/public/visitor.json; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'none'`));
     assert.match(primary, /name="status-data-url" content="\.\/status\.json"/);
     assert.equal(await readFile(join(fixtureRoot, 'dist/CNAME'), 'utf8'), 'status.yomumi.moe\n');
     assert.ok(validateSnapshot(JSON.parse(await readFile(join(fixtureRoot, 'dist/status.json'), 'utf8'))));

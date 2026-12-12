@@ -3,7 +3,16 @@
 The public-access panel tracks three independent results. Cloudflare opens the public root
 every 30 minutes in signed-out Chromium and separately over HTTPS. A GitHub-hosted Chrome
 profile provides a second browser network when its workflow runs. Both browsers require
-an unobscured headline. Each timestamp expires after 45 minutes. The three results stay
+an unobscured headline. A provider challenge is confirmed only by its response header.
+Plain 401, 403 and 429 responses, possible interstitials and older ambiguous restrictions
+remain unknown with separate labels. No headers or request IDs are published.
+
+The primary checks both its local Chrome snapshot and the exact raw public GitHub file
+so a delayed Pages deployment cannot hide a later valid result. The fallback reads that
+raw file directly. Neither path starts a visit. The existing primary workflow also checks
+source pushes on main, ignoring snapshot-only commits. Pushes skip the service check.
+A failed or timed-out service check cannot stage its snapshot with a valid Chrome sample.
+A delayed GitHub runner can still leave a gap. Each timestamp expires after 45 minutes. The three results stay
 separate from the internal service checks, even if a browser fails to run or is challenged.
 
 Before 17 December 2026 at 17:00 UTC, expect Coming Soon directly or after one redirect to
