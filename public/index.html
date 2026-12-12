@@ -22,7 +22,7 @@
         <div class="heading-row">
           <div>
             <h1>System status</h1>
-            <p class="page-description">Availability, as observed by our independent monitor.</p>
+            <p class="page-description">What signed-out visitors can reach and how the platform is running.</p>
           </div>
           <button class="refresh-button" id="refresh-status" type="button">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8a7 7 0 0 1 11.5-2.1L20 9M4 15l2.4 3.1A7 7 0 0 0 17.9 16"/></svg>
@@ -31,24 +31,36 @@
         </div>
 
         <section class="visitor-section" id="visitor-checks" aria-labelledby="visitor-heading">
-          <div class="section-heading"><h2 id="visitor-heading">Public website access</h2></div>
-          <p class="visitor-intro">Can a signed-out visitor open yomumi.moe and see the expected page? Each check expires after 45 minutes.</p>
-          <div class="visitor-grid" aria-live="polite">
-            <article class="visitor-row status-unknown" id="visitor-cloudflare_browser">
-              <h3>Scheduled browser</h3><p class="visitor-origin">Chromium on Cloudflare every 30 minutes</p>
-              <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
-              <time>No observation available</time>
-            </article>
-            <article class="visitor-row status-unknown" id="visitor-github_hosted">
-              <h3>External browser</h3><p class="visitor-origin">Chrome on GitHub. Runs may be delayed.</p>
-              <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
-              <time>No observation available</time>
-            </article>
-            <article class="visitor-row status-unknown" id="visitor-cloudflare_public_http">
-              <h3>External HTTP check</h3><p class="visitor-origin">Public network request from Cloudflare</p>
-              <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
-              <time>No observation available</time>
-            </article>
+          <div class="section-heading">
+            <h2 id="visitor-heading">Public website access</h2>
+            <span>Checks expire after 45 minutes</span>
+          </div>
+          <div class="visitor-panel">
+            <div class="visitor-summary status-unknown" id="visitor-summary" role="status" aria-atomic="true">
+              <span class="status-dot" aria-hidden="true"></span>
+              <div>
+                <p id="visitor-outcome">Public access unverified</p>
+                <p id="visitor-explanation">Waiting for browser and HTTP checks of yomumi.moe.</p>
+              </div>
+            </div>
+            <noscript><p class="noscript-note">Enable JavaScript to load current checks. Without them, this page cannot confirm access or platform health.</p></noscript>
+            <div class="visitor-grid">
+              <article class="visitor-row status-unknown" id="visitor-github_hosted">
+                <h3>External browser</h3><p class="visitor-origin">Signed-out Chrome on GitHub</p>
+                <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
+                <time>No observation available</time>
+              </article>
+              <article class="visitor-row status-unknown" id="visitor-cloudflare_public_http">
+                <h3>External HTTP check</h3><p class="visitor-origin">Network request from Cloudflare</p>
+                <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
+                <time>No observation available</time>
+              </article>
+              <article class="visitor-row status-unknown" id="visitor-cloudflare_browser">
+                <h3>Scheduled browser</h3><p class="visitor-origin">Chromium on Cloudflare every 30 min</p>
+                <p class="visitor-status"><span class="status-dot" aria-hidden="true"></span><strong data-verdict>Awaiting observation</strong></p>
+                <time>No observation available</time>
+              </article>
+            </div>
           </div>
         </section>
         <div class="section-heading"><h2>Platform systems</h2></div>
@@ -90,8 +102,6 @@
           <div class="section-heading"><h2 id="incidents-heading">Incident history</h2><span>Automatic reports</span></div>
           <div id="incident-list"><p class="empty-incidents">No incident data available yet.</p></div>
         </section>
-
-        <noscript><p class="noscript-note">JavaScript is needed to load the monitor snapshot. Status remains unknown until a current observation is available.</p></noscript>
       </main>
     </div>
   </body>

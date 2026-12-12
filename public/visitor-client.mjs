@@ -1,4 +1,4 @@
-import { validVisitor, visitorView } from './visitor-model.mjs';
+import { BETA_AT, VISITOR_STALE_MS, expectedPage, validVisitor, visitorView } from './visitor-model.mjs';
 
 const browserRaw = 'https://raw.githubusercontent.com/Lumichandesu/yomumi-status/main/public/visitor.json';
 const httpSnapshot = 'https://yomumi-status-monitor.yomumi.workers.dev/visitor.json';
@@ -20,6 +20,53 @@ async function readVisitor(response) {
   } finally { void reader.cancel().catch(()=>{}); reader.releaseLock(); }
 }
 
+// Derive all claims from the same validated, time-sensitive views used for the three rows.
+// A denied observer is inconclusive. A failed visit or a wrong page is evidence against a green summary.
+const sources = {
+  github_hosted: 'The external browser',
+  cloudflare_public_http: 'The HTTP check',
+  cloudflare_browser: 'The scheduled browser',
+};
+
+export function visitorSummary(records, now = Date.now()) {
+  const page = expectedPage(now) === 'homepage' ? 'Homepage' : 'Coming Soon';
+  const views = Object.keys(sources).map(key => {
+    const sample = records.get(key);
+    const view = visitorView(sample, key, now);
+    const current = view.time && now - Date.parse(view.time) <= VISITOR_STALE_MS;
+    return { key, state: view.state, result: current ? sample.result : null };
+  });
+  const [chrome, http, scheduled] = views.map(view => view.state === 'operational');
+  const problems = views.filter(view => view.state === 'degraded' || view.state === 'outage');
+  if (problems.length) {
+    const title = chrome || http || scheduled ? 'Access checks disagree'
+      : problems.some(view => view.state === 'outage') ? 'A website check failed' : 'Unexpected page detected';
+    const detail = problems.map(({ key, state }) => sources[key] + (state === 'outage'
+      ? ' could not reach the site.' : ' received an unexpected page.')).join(' ');
+    return { state: problems.some(view => view.state === 'outage') ? 'outage' : 'degraded', title, detail };
+  }
+
+  const restricted = views.filter(view => view.state === 'unknown' && view.result && view.result !== 'unverified'
+    && view.result !== 'coming_soon' && view.result !== 'homepage');
+  const limit = restricted.length === 1
+    ? sources[restricted[0].key] + (restricted[0].result === 'forbidden' ? ' was blocked.' : ' could not verify access.')
+    : restricted.length > 1 ? 'Several automated checks could not verify access.' : '';
+  if (chrome || scheduled) {
+    const browser = chrome && scheduled ? 'both browsers' : chrome ? 'Chrome' : 'Chromium';
+    const visit = chrome && scheduled ? 'Both browsers opened the page while signed out.'
+      : 'The page opened without signing in.';
+    const network = http ? 'The HTTP check agreed.' : '';
+    return { state: 'operational', title: page + ' verified in ' + browser, detail: [visit, network, limit].filter(Boolean).join(' ') };
+  }
+  if (http) {
+    return { state: 'unknown', httpOnly: true, title: page + ' verified by HTTP only',
+      detail: ['The server returned the page. Browser access is unverified.', limit].filter(Boolean).join(' ') };
+  }
+  return { state: 'unknown', title: 'Public access unverified',
+    detail: limit ? limit + ' We cannot confirm what visitors see.'
+      : 'Waiting for a current check of the ' + (page === 'Homepage' ? 'homepage.' : 'Coming Soon page.') };
+}
+
 export function mountVisitorChecks(window, document, fallback) {
   const records = new Map();
   const urls = {
@@ -31,12 +78,19 @@ export function mountVisitorChecks(window, document, fallback) {
   const requests = Object.entries(urls);
   if (!fallback) requests.unshift(['github_hosted','./visitor.json']);
   let controller;
+  let boundaryTimer;
   let disposed = false;
+  const summary = document.getElementById('visitor-summary');
   function render() {
+    if (disposed) return;
+    const now = Date.now();
+    let boundary = BETA_AT > now && BETA_AT - now <= VISITOR_STALE_MS ? BETA_AT : Infinity;
     for (const vantage of Object.keys(urls)) {
       const row = document.getElementById('visitor-' + vantage);
       if (!row) continue;
-      const view = visitorView(records.get(vantage), vantage);
+      const view = visitorView(records.get(vantage), vantage, now);
+      const expiry = Date.parse(view.time) + VISITOR_STALE_MS + 1;
+      if (expiry > now) boundary = Math.min(boundary, expiry);
       row.className = 'visitor-row status-' + view.state;
       row.querySelector('[data-verdict]').textContent = view.label;
       const time = row.querySelector('time');
@@ -48,10 +102,27 @@ export function mountVisitorChecks(window, document, fallback) {
         time.textContent = 'No observation available';
       }
     }
+    if (!summary) return;
+    // Expire on the actual boundary even between the platform's once-a-minute clock updates.
+    window.clearTimeout(boundaryTimer);
+    if (Number.isFinite(boundary)) boundaryTimer = window.setTimeout(render, boundary - now);
+    const title = document.getElementById('visitor-outcome');
+    const detail = document.getElementById('visitor-explanation');
+    let outcome = visitorSummary(records, now);
+    // Keep an unchanged, current success during a refresh. Never retain an expired
+    // source or announce a new success before the remaining checks settle.
+    if (controller && outcome.state === 'operational') {
+      if (title.textContent === outcome.title && detail.textContent === outcome.detail) return;
+      outcome = { state: 'unknown', title: 'Checking public access', detail: 'Waiting for the remaining checks.' };
+    }
+    summary.className = 'visitor-summary status-' + outcome.state + (outcome.httpOnly ? ' http-only' : '');
+    if (title.textContent !== outcome.title) title.textContent = outcome.title;
+    if (detail.textContent !== outcome.detail) detail.textContent = outcome.detail;
   }
   async function refresh() {
     if (disposed || controller || !document.getElementById('visitor-checks')) return;
     controller = new AbortController();
+    summary?.setAttribute('aria-busy', 'true');
     const signal = controller.signal;
     const timer = window.setTimeout(() => controller?.abort(), 6000);
     try {
@@ -66,7 +137,18 @@ export function mountVisitorChecks(window, document, fallback) {
           render();
         } catch { /* The other network's observation remains independent. */ }
       }));
-    } finally { window.clearTimeout(timer); controller=undefined; if(!disposed) render(); }
+    } finally {
+      window.clearTimeout(timer);
+      controller = undefined;
+      if (!disposed) {
+        render();
+        summary?.removeAttribute('aria-busy');
+      }
+    }
   }
-  return {refresh,render,destroy(){ disposed=true; controller?.abort(); }};
+  return { refresh, render, destroy() {
+    disposed = true;
+    window.clearTimeout(boundaryTimer);
+    controller?.abort();
+  } };
 }
