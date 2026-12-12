@@ -58,9 +58,11 @@ replace this check with a dedicated least-privilege monitor access mechanism.
 The browser reads two fixed, read-only public snapshots, never the application API or an endpoint
 that starts probes. Both hosts read `https://yomumi-status-monitor.yomumi.workers.dev/status.json`;
 the primary also reads its hosted JSON and the fallback reads the exact public raw-GitHub snapshot.
-It displays the first validated observation as soon as it arrives, then updates only if another
-source has a newer observation. It rejects future timestamps and refuses to move backward.
-A hung source cannot delay an already available snapshot; all pending requests stop after six seconds.
+If the preferred source takes two seconds, the backup starts without cancelling it. A current
+observation settles immediately. A stale or missing backup keeps the other request alive until the
+six-second deadline. Timestamps cannot move backwards. A visible tab without a current observation
+tries the snapshots once more after 15 seconds, allowing up to 15 seconds for a slow network, then
+returns to normal polling. This retry only reads saved observations and never starts a probe.
 The platform panel uses the source's declared expiry (90 minutes for the Cloudflare service
 snapshot and 45 for GitHub). Public access checks always expire after 45 minutes. Gray historical days are
 unobserved. Percentages are ratios of recorded pass/fail checks, not continuous uptime.
