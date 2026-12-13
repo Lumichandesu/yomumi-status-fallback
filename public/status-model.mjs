@@ -1,5 +1,8 @@
 export const COMPONENTS = Object.freeze({ website: 'Website', api: 'Public API', database: 'Database', cache: 'Cache' });
 export const STATES = Object.freeze(['operational', 'degraded', 'outage', 'unknown']);
+export const IMPACT_LEVELS = Object.freeze(['minor', 'major', 'critical']);
+const MONTH_LABELS = Object.freeze(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
+const IMPACT_RANK = Object.freeze({ none: 0, minor: 1, major: 2, critical: 3 });
 const ids = Object.keys(COMPONENTS);
 export const normalizeTimestamp = (v) => {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/u.test(v) || !Number.isFinite(Date.parse(v))) return null;
@@ -100,4 +103,196 @@ export function buildView(snapshot, now = Date.now(), updateFailed = false) {
     : partial ? `The monitor could not verify ${new Intl.ListFormat('en').format(unverified.map(c => c.name))}.`
     : overall === 'operational' ? 'The most recent recorded checks passed.' : overall === 'unknown' ? 'The monitor could not verify any service in the latest checks.' : 'The monitor observed a service failure. See individual services below.';
   return { overall, statusLabel, description, updatedAt: parsed?.generatedAt ?? null, ageMinutes: parsed && age >= -60_000 ? Math.max(0, Math.floor(age / 60_000)) : null, startedAt: parsed?.monitor.startedAt ?? null, components, incidents: parsed?.incidents ?? [] };
+}
+
+function dayImpactFromComponents(components) {
+  if (!Array.isArray(components) || components.length === 0) return 'none';
+  let outages = 0;
+  let hasFailed = false;
+  for (const c of components) {
+    if (c.status === 'outage') { outages += 1; hasFailed = true; }
+    else if (c.status === 'degraded' || c.failed > 0) hasFailed = true;
+  }
+  if (outages >= 2) return 'critical';
+  if (outages === 1) return 'major';
+  return hasFailed ? 'minor' : 'none';
+}
+
+function maxImpact(left, right) {
+  return (IMPACT_RANK[left] ?? 0) >= (IMPACT_RANK[right] ?? 0) ? left : right;
+}
+
+function clampIncidentEndDate(incident, todayDate) {
+  const rawEnd = incident.resolvedAt ? incident.resolvedAt.slice(0, 10) : todayDate;
+  return rawEnd < todayDate ? rawEnd : todayDate;
+}
+
+export function deriveIncidentImpact(incident, days = [], now = Date.now()) {
+  const todayDate = new Date(now).toISOString().slice(0, 10);
+  const startDate = incident.startedAt.slice(0, 10);
+  const endDate = clampIncidentEndDate(incident, todayDate);
+  let matched = false;
+  let severity = 'none';
+  for (const day of days) {
+    if (day.date < startDate || day.date > endDate) continue;
+    matched = true;
+    const outageCount = day.components.filter((c) => c.status === 'outage').length;
+    if (outageCount >= 2) severity = maxImpact(severity, 'critical');
+    const comp = day.components.find((c) => c.id === incident.componentId);
+    if (comp) {
+      if (comp.status === 'outage') severity = maxImpact(severity, 'major');
+      else if (comp.status === 'degraded' || comp.failed > 0) severity = maxImpact(severity, 'minor');
+    }
+  }
+  if (severity !== 'none') return severity;
+  if (!incident.resolvedAt) return 'major';
+  const durationMs = Date.parse(incident.resolvedAt) - Date.parse(incident.startedAt);
+  if (!matched && Number.isFinite(durationMs) && durationMs >= 3_600_000) return 'major';
+  return 'minor';
+}
+
+export function normalizeIncidentUpdates(incident) {
+  const componentName = COMPONENTS[incident.componentId] ?? 'Service';
+  const raw = Array.isArray(incident.updates) && incident.updates.length > 0
+    ? incident.updates.map((u, index) => ({ at: u.at, message: u.message, index }))
+    : [
+      { at: incident.startedAt, message: 'The independent monitor observed a failed service check. This is an automated observation.', index: 0 },
+      ...(incident.resolvedAt ? [{ at: incident.resolvedAt, message: 'A subsequent service check passed. Availability between checks is not inferred.', index: 1 }] : []),
+    ];
+  const minTime = raw.reduce((min, u) => Math.min(min, Date.parse(u.at)), Infinity);
+  const resolvedMs = incident.resolvedAt ? Date.parse(incident.resolvedAt) : null;
+  const annotated = raw.map((u) => {
+    const timeMs = Date.parse(u.at);
+    const isResolved = resolvedMs !== null && (timeMs === resolvedMs || /subsequent service check passed|recovered|resolved/i.test(u.message));
+    if (isResolved) {
+      return { at: u.at, status: 'resolved', title: 'Service check recovered', message: u.message, index: u.index };
+    }
+    const isInitial = timeMs === minTime && u.index === 0;
+    return {
+      at: u.at,
+      status: isInitial ? 'identified' : 'monitoring',
+      title: isInitial ? `${componentName} check failed` : 'Automated check update',
+      message: u.message,
+      index: u.index,
+    };
+  });
+  return annotated
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.index - a.index)
+    .map(({ at, status, title, message }) => ({ at, status, title, message }));
+}
+
+export function buildIncidentHistory(snapshot, selectedYear, now = Date.now()) {
+  const parsed = validateSnapshot(snapshot);
+  const currentYear = new Date(now).getUTCFullYear();
+  const todayDate = new Date(now).toISOString().slice(0, 10);
+  const yearSet = new Set([currentYear, currentYear - 1]);
+  if (parsed) {
+    yearSet.add(new Date(parsed.monitor.startedAt).getUTCFullYear());
+    for (const d of parsed.days) yearSet.add(Number(d.date.slice(0, 4)));
+    for (const inc of parsed.incidents) {
+      yearSet.add(Number(inc.startedAt.slice(0, 4)));
+      if (inc.resolvedAt) yearSet.add(Number(inc.resolvedAt.slice(0, 4)));
+    }
+  }
+  const availableYears = [...yearSet].filter((y) => Number.isSafeInteger(y) && y >= 1970 && y <= currentYear).sort((a, b) => b - a);
+  const year = Number.isSafeInteger(selectedYear) && selectedYear >= 1970 && selectedYear <= currentYear + 1
+    ? selectedYear
+    : currentYear;
+
+  const yearStart = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
+  const firstDay = new Date(Date.UTC(year, 0, 1));
+  const leadingPad = firstDay.getUTCDay();
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const totalDays = isLeap ? 366 : 365;
+  const weeks = Math.ceil((leadingPad + totalDays) / 7);
+
+  const dayMap = new Map((parsed?.days ?? []).map((d) => [d.date, d]));
+  const rawIncidents = parsed?.incidents ?? [];
+  const enrichedAll = rawIncidents.map((inc) => ({
+    id: inc.id,
+    componentId: inc.componentId,
+    componentName: COMPONENTS[inc.componentId] ?? 'Service',
+    title: inc.title,
+    impact: deriveIncidentImpact(inc, parsed?.days ?? [], now),
+    startedAt: inc.startedAt,
+    resolvedAt: inc.resolvedAt,
+    dateUtc: inc.startedAt.slice(0, 10),
+    endDateUtc: clampIncidentEndDate(inc, todayDate),
+    updates: normalizeIncidentUpdates(inc),
+  }));
+
+  const months = [];
+  const cells = [];
+  let observedDays = 0;
+  let elapsedDays = 0;
+  let unmonitoredDays = 0;
+
+  for (let i = 0; i < totalDays; i += 1) {
+    const dt = new Date(Date.UTC(year, 0, 1 + i));
+    const date = dt.toISOString().slice(0, 10);
+    const gridIndex = leadingPad + i;
+    const week = Math.floor(gridIndex / 7);
+    const weekday = dt.getUTCDay();
+    if (dt.getUTCDate() === 1) {
+      months.push({ month: dt.getUTCMonth(), label: MONTH_LABELS[dt.getUTCMonth()], weekIndex: week });
+    }
+    if (date > todayDate) {
+      cells.push({ date, week, weekday, state: 'future', impact: null, incidentIds: [], observedChecks: 0 });
+      continue;
+    }
+    elapsedDays += 1;
+    const matchingIncidents = enrichedAll.filter((inc) => inc.dateUtc <= date && date <= inc.endDateUtc);
+    const dayRecord = dayMap.get(date);
+    const daySeverity = dayRecord ? dayImpactFromComponents(dayRecord.components) : 'none';
+    const incidentSeverity = matchingIncidents.reduce((worst, inc) => maxImpact(worst, inc.impact), 'none');
+    const severity = maxImpact(daySeverity, incidentSeverity);
+    const observedChecks = dayRecord ? dayRecord.components.reduce((sum, c) => sum + c.passed + c.failed, 0) : 0;
+
+    let state = 'nodata';
+    if (severity !== 'none') {
+      state = severity;
+      observedDays += 1;
+    } else if (observedChecks > 0) {
+      state = 'none';
+      observedDays += 1;
+    } else {
+      unmonitoredDays += 1;
+    }
+    cells.push({
+      date,
+      week,
+      weekday,
+      state,
+      impact: severity === 'none' ? null : severity,
+      incidentIds: matchingIncidents.map((inc) => inc.id),
+      observedChecks,
+    });
+  }
+
+  const incidents = enrichedAll
+    .filter((inc) => inc.dateUtc <= yearEnd && inc.endDateUtc >= yearStart && inc.dateUtc <= todayDate)
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+
+  const hasData = Boolean(parsed) && (observedDays > 0 || incidents.length > 0);
+  const isPartial = hasData && unmonitoredDays > 0;
+
+  return {
+    year,
+    currentYear,
+    availableYears,
+    startedAt: parsed?.monitor.startedAt ?? null,
+    updatedAt: parsed?.generatedAt ?? null,
+    weeks,
+    leadingPad,
+    totalDays,
+    months,
+    cells,
+    incidents,
+    hasData,
+    isPartial,
+    observedDays,
+    elapsedDays,
+    unmonitoredDays,
+  };
 }
