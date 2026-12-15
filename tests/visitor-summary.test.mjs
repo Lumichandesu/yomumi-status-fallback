@@ -10,13 +10,13 @@ const cases = (values, at = now) => new Map(values.map((result, i) => [
 ]));
 const summary = (...values) => visitorSummary(cases(values), now);
 
-test('one scheduled denial stays scoped to that browser when Chrome and HTTP verify the page', () => {
+test('one Cloudflare denial stays scoped to Chromium when Chrome and HTTP verify the page', () => {
   const outcome = summary('coming_soon', 'coming_soon', 'forbidden');
   assert.equal(outcome.state, 'operational');
   assert.equal(outcome.title, 'Coming Soon verified in Chrome');
   assert.match(outcome.detail, /without signing in/);
   assert.match(outcome.detail, /HTTP check agreed/);
-  assert.match(outcome.detail, /scheduled browser was blocked/);
+  assert.match(outcome.detail, /Chromium on Cloudflare was blocked/);
 });
 
 test('the two browser observations remain distinct from HTTP and from one another', () => {
@@ -44,7 +44,7 @@ test('a failure or wrong page is never hidden by successful results, in any orde
       const result = summary(...values);
       assert.equal(result.state, reason === 'unavailable' ? 'outage' : 'degraded');
       assert.equal(result.title, 'Access checks disagree');
-      assert.match(result.detail, [/external browser/, /HTTP check/, /scheduled browser/][index]);
+      assert.match(result.detail, [/Chrome on GitHub/, /HTTP check/, /Chromium on Cloudflare/][index]);
     }
   }
   const failed = summary('unavailable', 'unexpected_page', 'forbidden');
@@ -62,7 +62,7 @@ test('missing, malformed, expired and wrong-source results cannot support a veri
   records.set(keys[0], records.get(keys[1]));
   records.set(keys[1], { ...records.get(keys[1]), extra: 'wrong shape' });
   assert.equal(visitorSummary(records, now).state, 'unknown');
-  assert.match(visitorSummary(records, now).detail, /scheduled browser was blocked/);
+  assert.match(visitorSummary(records, now).detail, /Chromium on Cloudflare was blocked/);
   const mixedAge = cases(['coming_soon', 'coming_soon', 'coming_soon'], now - VISITOR_STALE_MS - 1);
   mixedAge.set(keys[1], cases(['unverified', 'coming_soon']).get(keys[1]));
   assert.equal(visitorSummary(mixedAge, now).httpOnly, true);
@@ -113,7 +113,7 @@ test('the summary waits for pending observers and expires on its own boundary be
   pending = new Promise(resolve => { finish = resolve; });
   const refreshAgain = app.refresh();
   t.mock.timers.tick(1001);
-  assert.equal(rows.get('visitor-github_hosted').querySelector('[data-verdict]').textContent, 'Last visit confirmed');
+  assert.equal(rows.get('visitor-github_hosted').querySelector('[data-verdict]').textContent, 'Earlier visit verified');
   assert.equal(rows.get('visitor-github_hosted').className, 'visitor-row status-unknown');
   assert.equal(title.textContent, 'Checking public access');
   assert.doesNotMatch(summary.className, /operational/);
@@ -135,10 +135,27 @@ test('a delayed browser does not invalidate a current public page response or co
   assert.equal(result.state, 'operational');
   assert.equal(result.title, 'Coming Soon is reachable');
   assert.equal(result.httpOnly, true);
-  assert.match(result.detail, /browser check is delayed/i);
+  assert.match(result.detail, /last visit from Chrome on GitHub is out of date/);
+  assert.match(result.detail, /Chromium on Cloudflare was blocked/);
+  assert.doesNotMatch(result.detail, /Chrome on GitHub was blocked/);
   assert.doesNotMatch(result.title, /verified in/i);
   assert.equal(visitorSummary(records, now + VISITOR_STALE_MS + 1).state, 'unknown');
   assert.equal(visitorSummary(records, BETA_AT).state, 'unknown');
+});
+
+test('a blocked GitHub visit and an expired Cloudflare visit name the right observers', () => {
+  const records = cases(['forbidden', 'coming_soon', 'coming_soon']);
+  const old = cases(['coming_soon', 'coming_soon', 'coming_soon'], now - VISITOR_STALE_MS - 1);
+  records.set(keys[2], old.get(keys[2]));
+  const detail = visitorSummary(records, now).detail;
+  assert.match(detail, /last visit from Chromium on Cloudflare is out of date/);
+  assert.match(detail, /Chrome on GitHub was blocked/);
+  assert.doesNotMatch(detail, /Chromium on Cloudflare was blocked/);
+  records.set(keys[0], old.get(keys[0]));
+  const both = visitorSummary(records, now);
+  assert.equal(both.httpOnly, true);
+  assert.match(both.detail, /Both browser visits are out of date/);
+  assert.doesNotMatch(both.detail, /blocked/);
 });
 
 test('a recent public result does not reuse a pre-launch browser after the switch', () => {
@@ -147,7 +164,7 @@ test('a recent public result does not reuse a pre-launch browser after the switc
   const result = visitorSummary(records, BETA_AT + 1);
   assert.equal(result.title, 'Homepage is reachable');
   assert.equal(result.httpOnly, true);
-  assert.doesNotMatch(result.detail, /Coming Soon|last saw|delayed/);
+  assert.doesNotMatch(result.detail, /Coming Soon|last saw|delayed|out of date/);
 });
 
 test('only a valid new matching observer in the Worker snapshot can fill a missing result', () => {

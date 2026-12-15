@@ -227,14 +227,17 @@ async function verify(browser, sample) {
     assert.deepEqual(await page.locator('.visitor-row').evaluateAll(rows => rows.map(row => row.id)), sources.map(key => 'visitor-' + key));
     assert.equal(await page.locator('#availability-banner.status-' + (noJS ? 'unknown' : outage ? 'outage' : 'operational')).count(), 1);
     if (!noJS && values === fresh) {
-      assert.match(await page.locator('#visitor-explanation').innerText(), /scheduled browser was blocked/);
+      assert.match(await page.locator('#visitor-explanation').innerText(), /Chromium on Cloudflare was blocked/);
       assert.equal(await page.locator('#visitor-cloudflare_browser [data-verdict]').innerText(), 'Access denied (403)');
     }
     if (name === 'stale') assert.deepEqual(await page.locator('[data-verdict]').allTextContents(), Array(3).fill('Observation expired'));
     if (name === 'http' || name === 'bundle' || name === 'slow-primary') {
       assert.equal(await page.locator('#visitor-summary.http-only').count(), 1);
-      assert.match(await page.locator('#visitor-explanation').innerText(), /browser check is delayed/);
-      assert.equal(await page.locator('#visitor-github_hosted.status-unknown [data-verdict]').innerText(), 'Last visit confirmed');
+      const explanation = await page.locator('#visitor-explanation').innerText();
+      assert.match(explanation, /last visit from Chrome on GitHub is out of date/);
+      assert.match(explanation, /Chromium on Cloudflare was blocked/);
+      assert.doesNotMatch(explanation, /Chrome on GitHub was blocked/);
+      assert.equal(await page.locator('#visitor-github_hosted.status-unknown [data-verdict]').innerText(), 'Earlier visit verified');
       assert.equal(await page.locator('#visitor-cloudflare_browser [data-verdict]').innerText(), 'Access denied (403)');
     }
     const metrics = await page.evaluate(() => {

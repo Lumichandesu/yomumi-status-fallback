@@ -23,9 +23,9 @@ async function readVisitor(response) {
 // Derive all claims from the same validated, time-sensitive views used for the three rows.
 // A denied observer is inconclusive. A failed visit or a wrong page is evidence against a green summary.
 const sources = {
-  github_hosted: 'The external browser',
+  github_hosted: 'Chrome on GitHub',
   cloudflare_public_http: 'The HTTP check',
-  cloudflare_browser: 'The scheduled browser',
+  cloudflare_browser: 'Chromium on Cloudflare',
 };
 
 // A late browser timestamp describes a past visit, never a current render.
@@ -74,10 +74,10 @@ export function visitorSummary(records, now = Date.now()) {
       return { state: 'unknown', httpOnly: true, title: page + ' verified by HTTP only',
         detail: 'The public page responded, but both browser checks were restricted.' };
     }
-    const delayed = views.some(({ key }) => earlierVisit(records.get(key), key, now));
-    const explanation = delayed
-      ? 'The browser check is delayed. The last visit is shown below.'
-      : 'Browser rendering is unconfirmed.';
+    const delayed = views.filter(({ key }) => earlierVisit(records.get(key), key, now));
+    const explanation = delayed.length === 1
+      ? 'The last visit from ' + sources[delayed[0].key] + ' is out of date.'
+      : delayed.length > 1 ? 'Both browser visits are out of date.' : 'Browser rendering is unconfirmed.';
     return { state: 'operational', httpOnly: true, title: page + ' is reachable',
       detail: ['The public HTTP check found the expected page.', explanation, limit].filter(Boolean).join(' ') };
   }
@@ -115,7 +115,7 @@ export function mountVisitorChecks(window, document, fallback, onExpiry = () => 
       row.className = 'visitor-row status-' + view.state;
       const history = earlierVisit(records.get(vantage), vantage, now) &&
         visitorView(records.get('cloudflare_public_http'), 'cloudflare_public_http', now).state === 'operational';
-      row.querySelector('[data-verdict]').textContent = history ? 'Last visit confirmed' : view.label;
+      row.querySelector('[data-verdict]').textContent = history ? 'Earlier visit verified' : view.label;
       const time = row.querySelector('time');
       if (view.time) {
         time.dateTime = view.time;
