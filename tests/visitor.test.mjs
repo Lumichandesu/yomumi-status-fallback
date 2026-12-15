@@ -1,9 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { readFile } from 'node:fs/promises';
 import { mountVisitorChecks } from '../public/visitor-client.mjs';
 import { classifyLanding as classify, unobscuredHeadline } from '../scripts/browser.mjs';
 const classifyLanding = page => classify(page, 0);
+
+test('the brand is a native link to Yomumi even without scripts', async () => {
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const find = id => html.match(new RegExp('<a [^>]*id="' + id + '"[^>]*>'))?.[0] ?? '';
+  assert.ok(find('nav-brand').includes('href="https://yomumi.moe/"'));
+  assert.ok(find('nav-brand').includes('aria-label="Yomumi home"'));
+  assert.ok(find('nav-status').includes('href="#status"'));
+  assert.ok(find('nav-incidents').includes('href="#incidents"'));
+});
 import { BETA_AT, HOME_TITLE, validVisitor, visitorObservation, visitorView } from '../public/visitor-model.mjs';
 
 const root='https://yomumi.moe/', destination=root+'coming-soon/';

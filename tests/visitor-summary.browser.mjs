@@ -281,11 +281,12 @@ test('local desktop, mobile, fallback, degraded, expired, launch and no-JS outco
 
 test('incident history UI, heatmap calendar, year switching, timeline order, and mobile readability', { timeout: 60_000 }, async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true, args: ['--mute-audio', '--disable-background-networking'] });
+  const home = 'https://yomumi.moe/';
   const nowMs = Date.parse('2026-12-14T00:05:00.000Z');
   const fixtureSnapshot = realisticIncidentFixture(nowMs);
   try {
     for (const vp of [{ name: 'desktop', width: 1300, height: 1100 }, { name: 'mobile', width: 390, height: 844 }, { name: 'narrow', width: 320, height: 760 }]) {
-      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, serviceWorkers: 'block', locale: 'en-GB' });
+      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.width < 800, serviceWorkers: 'block', locale: 'en-GB' });
       try {
         const page = await ctx.newPage();
         const errors = [];
@@ -294,6 +295,7 @@ test('incident history UI, heatmap calendar, year switching, timeline order, and
         await ctx.route('**/*', async route => {
           const url = route.request().url();
           const json = body => route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
+          if (url === home) return route.fulfill({ contentType: 'text/html', body: '<title>Fixture home</title>' });
           if (url === worker + 'status.json' || url === origin + 'status.json') return json(fixtureSnapshot);
           if (url === raw + 'visitor.json' || url === origin + 'visitor.json') return json(visitorObservation(sources[0], 'coming_soon', new Date(nowMs - 300_000).toISOString()));
           if (url === worker + 'visitor.json') return json(visitorObservation(sources[1], 'coming_soon', new Date(nowMs - 60_000).toISOString()));
@@ -375,6 +377,18 @@ test('incident history UI, heatmap calendar, year switching, timeline order, and
         await page.click('.year-switch-button');
         await page.waitForFunction(() => document.querySelector('#incidents-year-heading').innerText === '2026');
         assert.equal(await page.locator('#incidents-count-heading').innerText(), '6 incidents in 2026');
+
+        // Exercise the actual SVG target and the keyboard link in the same tab.
+        const logo = page.getByRole('link', { name: 'Yomumi home', exact: true });
+        assert.equal(await logo.getAttribute('href'), home);
+        if (vp.width < 800) await logo.locator('svg').tap();
+        else await logo.locator('svg').click();
+        await page.waitForURL(home, { timeout: 4000 });
+        await page.goto(origin);
+        await page.waitForSelector('#view-status', { state: 'visible' });
+        await logo.focus();
+        await page.keyboard.press('Enter');
+        await page.waitForURL(home, { timeout: 4000 });
         assert.deepEqual(errors, []);
       } finally {
         await ctx.close();
