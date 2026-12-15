@@ -1,5 +1,6 @@
 {
   "name": "yomumi-status",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,5 +18,6 @@
   },
   "devDependencies": {
     "playwright-core": "1.65.1"
-  }
+  },
+  "license": "MIT"
 }
