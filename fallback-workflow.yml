@@ -47,10 +47,28 @@ jobs:
           STATUS_DATA_URL: https://raw.githubusercontent.com/Lumichandesu/yomumi-status/main/public/status.json
         run: bun --no-env-file run build
       - name: Upload small Pages artifact
+        id: upload
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: dist
           retention-days: 1
+      - name: Check that the Pages artifact is indexed
+        env:
+          UPLOAD_ID: ${{ steps.upload.outputs.artifact_id }}
+        shell: bash
+        run: |
+          # Public repository. No additional token permission is required for this lookup.
+          url="https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages-$GITHUB_RUN_ATTEMPT"
+          for delay in 1 2 4; do
+            sleep "$delay"
+            if curl -fsS --max-time 4 "$url" | jq -e --arg id "$UPLOAD_ID" '.total_count == 1 and (.artifacts[0].id | tostring) == $id and .artifacts[0].expired == false' >/dev/null; then
+              exit 0
+            fi
+          done
+          echo '::notice::The public index is delayed. Pages will verify this attempt directly.'
       - name: Deploy fallback without a custom domain
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
