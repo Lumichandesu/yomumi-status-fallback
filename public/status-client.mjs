@@ -506,7 +506,6 @@ export function createStatusController(options) {
 export function mountStatusPage(window, document, model) {
   const refreshButton = document.getElementById('refresh-status');
   const observationNote = document.getElementById('observation-note');
-  const navBrand = document.getElementById('nav-brand');
   const navStatus = document.getElementById('nav-status');
   const navIncidents = document.getElementById('nav-incidents');
   const viewAllIncidents = document.getElementById('view-all-incidents');
@@ -638,7 +637,6 @@ export function mountStatusPage(window, document, model) {
     controller.destroy();
     visitors.destroy();
     refreshButton.removeEventListener('click', onRefresh);
-    navBrand?.removeEventListener('click', onNavStatus);
     navStatus?.removeEventListener('click', onNavStatus);
     navIncidents?.removeEventListener('click', onNavIncidents);
     viewAllIncidents?.removeEventListener('click', onNavIncidents);
@@ -649,7 +647,6 @@ export function mountStatusPage(window, document, model) {
     window.removeEventListener('pageshow', onPageShow);
   }
   refreshButton.addEventListener('click', onRefresh);
-  navBrand?.addEventListener('click', onNavStatus);
   navStatus?.addEventListener('click', onNavStatus);
   navIncidents?.addEventListener('click', onNavIncidents);
   viewAllIncidents?.addEventListener('click', onNavIncidents);
