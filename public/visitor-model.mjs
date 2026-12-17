@@ -1,4 +1,4 @@
-export const VISITOR_STALE_MS = 45 * 60_000;
+export const VISITOR_STALE_MS = 90 * 60_000;
 // Both producers and the UI share this public cutover. Expire the previous
 // phase immediately, even if its successful observation is only seconds old.
 export const BETA_AT = Date.parse('2026-12-17T17:00:00Z');

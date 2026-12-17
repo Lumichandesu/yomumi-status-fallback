@@ -82,7 +82,7 @@ export function buildView(snapshot, now = Date.now(), updateFailed = false) {
   const dates = Array.from({ length: 90 }, (_, i) => new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate()) - (89 - i) * 86400000).toISOString().slice(0, 10));
   const components = ids.map((id) => {
     const c = parsed?.components.find((v) => v.id === id);
-    const componentStale = !c?.checkedAt || now - Date.parse(c.checkedAt) > (parsed?.monitor.staleAfterSeconds ?? 2700) * 1000 || Date.parse(c.checkedAt) > now + 60000;
+    const componentStale = !c?.checkedAt || now - Date.parse(c.checkedAt) > (parsed?.monitor.staleAfterSeconds ?? 5400) * 1000 || Date.parse(c.checkedAt) > now + 60000;
     const status = stale || componentStale ? 'unknown' : c.status;
     const days = dates.map((date) => {
       const d = parsed?.days.find((v) => v.date === date)?.components.find((v) => v.id === id);

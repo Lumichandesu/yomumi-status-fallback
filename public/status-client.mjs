@@ -3,7 +3,7 @@ const STATES = new Set(['operational', 'degraded', 'outage', 'unknown']);
 const COMPONENT_NAMES = Object.freeze({ website: 'Website', api: 'Public API', database: 'Database', cache: 'Cache' });
 const FALLBACK_DATA_URL = 'https://raw.githubusercontent.com/Lumichandesu/yomumi-status/main/public/status.json';
 const SCHEDULED_DATA_URL = 'https://yomumi-status-monitor.yomumi.workers.dev/status.json';
-const DEFAULT_INTERVAL_MS = 900_000;
+const DEFAULT_INTERVAL_MS = 3_600_000;
 const REQUEST_TIMEOUT_MS = 6_000;
 const RECOVERY_DELAY_MS = 15_000;
 const RECOVERY_TIMEOUT_MS = 15_000;
@@ -439,7 +439,7 @@ export function createStatusController(options) {
           if (url === SCHEDULED_DATA_URL) onScheduledSnapshot?.(data);
           if (!selected || observed > at(selected)) selected = candidate;
           const staleSeconds = candidate.monitor?.staleAfterSeconds;
-          const maxAge = Number.isFinite(staleSeconds) && staleSeconds > 0 ? Math.min(staleSeconds, 2700) : 2700;
+          const maxAge = Number.isFinite(staleSeconds) && staleSeconds > 0 ? Math.min(staleSeconds, 5400) : 5400;
           if (Number.isFinite(observed) && now() - observed <= maxAge * 1000) finish();
         } catch { /* A rejected primary is a fallback, not an outage verdict. */ }
         finally {

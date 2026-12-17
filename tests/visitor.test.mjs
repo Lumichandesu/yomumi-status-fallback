@@ -38,7 +38,7 @@ test('external results cannot be substituted between networks or kept green afte
   const value=visitorObservation('github_hosted','coming_soon',new Date(now).toISOString());
   assert.equal(visitorView(value,'github_hosted',now).state,'operational');
   assert.equal(visitorView(value,'cloudflare_public_http',now).state,'unknown');
-  assert.equal(visitorView(value,'github_hosted',now+46*60_000).label,'Observation expired');
+  assert.equal(visitorView(value,'github_hosted',now+91*60_000).label,'Observation expired');
   assert.equal(validVisitor({...value,status:'unknown'},'github_hosted',now),false);
   assert.equal(validVisitor({...value,token:'extra'},'github_hosted',now),false);
   assert.equal(validVisitor({...value,checkedAt:'2026-02-31T00:00:00.000Z'},'github_hosted',now),false);
@@ -76,7 +76,7 @@ test('the public panel requires phase-specific observations from each independen
     assert.equal(visitorView(before,source,BETA_AT).state,'unknown');
     assert.equal(visitorView({...before,checkedAt:at(0)},source,BETA_AT).state,'degraded');
     assert.equal(visitorView(after,source,BETA_AT).label,'Homepage verified');
-    assert.equal(visitorView(after,source,BETA_AT+45*60000+1).state,'unknown');
+    assert.equal(visitorView(after,source,BETA_AT+90*60000+1).state,'unknown');
     assert.equal(visitorView(after,source,BETA_AT-1).state,'degraded');
     assert.equal(validVisitor({...after,result:['homepage']},source,BETA_AT),false);
     for (const other of ['cloudflare_browser','github_hosted','cloudflare_public_http']) {
@@ -165,11 +165,11 @@ test('primary fails over to raw text, rejects malformed updates, and never rolls
   app.destroy();
 });
 
-test('fallback uses only raw for Chrome and retains the 45-minute expiry',async()=>{
+test('fallback uses only raw for Chrome and retains the 90-minute expiry',async()=>{
   const {app,calls,verdict}=mountFixture(true);
   const done=app.refresh();
   assert.deepEqual(calls.map(c=>c.url),[rawUrl]);
-  calls[0].respond(ghSample('forbidden',46*60000));
+  calls[0].respond(ghSample('forbidden',91*60000));
   await done;
   assert.equal(verdict.textContent,'Observation expired');
   app.destroy();

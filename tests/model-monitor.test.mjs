@@ -401,7 +401,7 @@ test('calendar retention is bounded to 90 actual days and 48-hour samples withou
 
 test('stale component and stale or future snapshots become unknown without erasing observed history', () => {
   const snapshot = recordObservation(null, observe());
-  snapshot.components.find((component) => component.id === 'database').checkedAt = stamp(NOW - 2700001);
+  snapshot.components.find((component) => component.id === 'database').checkedAt = stamp(NOW - 5400001);
   const partial = buildView(snapshot, NOW);
   assert.equal(partial.statusLabel, '3 of 4 services operational');
   assert.match(partial.description, /could not verify Database/i);
@@ -410,9 +410,9 @@ test('stale component and stale or future snapshots become unknown without erasi
   assert.equal(row(partial, 'database').status, 'unknown');
   assert.equal(row(partial, 'database').latencyMs, null);
   assert.equal(row(partial, 'api').status, 'operational');
-  const stale = buildView(snapshot, NOW + 2700001);
+  const stale = buildView(snapshot, NOW + 5400001);
   assert.equal(stale.statusLabel, 'Status unknown');
-  assert.equal(stale.ageMinutes, 45);
+  assert.equal(stale.ageMinutes, 90);
   assert.ok(stale.components.every((component) => component.status === 'unknown' && component.latencyMs === null));
   assert.equal(row(stale, 'website').availabilityPercent, 100);
   assert.equal(row(stale, 'website').observedChecks, 1);

@@ -109,7 +109,7 @@ export function recordObservation(previousInput, observation) {
   const previous = validateSnapshot(previousInput);
   if (previousInput != null && !previous) throw new Error('Existing monitor snapshot is invalid');
   const current = validateSnapshot({ schemaVersion: 1, generatedAt: observation?.checkedAt,
-    monitor: { startedAt: observation?.checkedAt, intervalSeconds: 900, staleAfterSeconds: 2700 },
+    monitor: { startedAt: observation?.checkedAt, intervalSeconds: 3600, staleAfterSeconds: 5400 },
     components: observation?.components, history: [], days: [], incidents: [] });
   if (!current) throw new Error('Invalid observation');
   observation = { checkedAt: current.generatedAt, components: current.components };
@@ -136,7 +136,7 @@ export function recordObservation(previousInput, observation) {
   }
   const active = incidents.filter((incident) => !incident.resolvedAt);
   const resolved = incidents.filter((incident) => incident.resolvedAt).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, Math.max(0, 100 - active.length));
-  const next = { schemaVersion: 1, generatedAt: observation.checkedAt, monitor: { startedAt: previous?.monitor.startedAt ?? observation.checkedAt, intervalSeconds: 900, staleAfterSeconds: 2700 }, components: observation.components, history: [...(previous?.history ?? []).filter((h) => Date.parse(h.checkedAt) >= time - 48 * 3600000), { checkedAt: observation.checkedAt, components: observation.components }].slice(-220), days: days.sort((a, b) => a.date.localeCompare(b.date)), incidents: [...active, ...resolved].sort((a, b) => b.startedAt.localeCompare(a.startedAt)) };
+  const next = { schemaVersion: 1, generatedAt: observation.checkedAt, monitor: { startedAt: previous?.monitor.startedAt ?? observation.checkedAt, intervalSeconds: 3600, staleAfterSeconds: 5400 }, components: observation.components, history: [...(previous?.history ?? []).filter((h) => Date.parse(h.checkedAt) >= time - 48 * 3600000), { checkedAt: observation.checkedAt, components: observation.components }].slice(-220), days: days.sort((a, b) => a.date.localeCompare(b.date)), incidents: [...active, ...resolved].sort((a, b) => b.startedAt.localeCompare(a.startedAt)) };
   const validated = validateSnapshot(next);
   if (!validated) throw new Error('Monitor generated invalid snapshot');
   return validated;
